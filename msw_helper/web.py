@@ -30,13 +30,32 @@ SITE_PATTERN = WORLD_HOST + "/*"
 # sign-in and the Cloudflare check are left untouched.
 CHROME_SHIM = ("if (!window.chrome) { Object.defineProperty(window, 'chrome', "
                "{value: {runtime: {}}, configurable: true}); }")
+# App Play and Web Play can appear side by side. Use the same button lookup
+# for readiness and the click so a disabled App Play can finish loading.
+PLAY_BUTTON_JS = r"""
+  const label = text => (text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const hasLabel = (button, name) =>
+    label(button.getAttribute('aria-label')) === name || label(button.textContent) === name;
+  const buttons = Array.from(document.querySelectorAll('button'));
+  const appPlay = buttons.find(button => hasLabel(button, 'app play'));
+  const button = appPlay || buttons.find(button =>
+    button.matches('.btn_play') && !hasLabel(button, 'web play'));
+  const playable = button && !button.matches(':disabled') &&
+    button.getAttribute('aria-disabled') !== 'true';
+"""
 STATE_JS = """JSON.stringify((() => {
+""" + PLAY_BUTTON_JS + """
   const store = window.$nuxt && window.$nuxt.$store;
   const cookie = document.cookie.split('; ').some(c => c.startsWith('NPP='));
-  return {ready: !!document.querySelector('button.btn_play') && typeof window.NGM === 'object' && !!store,
+  return {ready: !!playable && typeof window.NGM === 'object' && !!store,
           signedIn: store ? !!store.getters.isLogin : cookie};
 })())"""
-CLICK_JS = "(() => { const b = document.querySelector('button.btn_play'); if (!b) return 'missing'; b.click(); return 'clicked'; })()"
+CLICK_JS = """(() => {
+""" + PLAY_BUTTON_JS + """
+  if (!playable) return 'missing';
+  button.click();
+  return 'clicked';
+})()"""
 LOGIN_DOMAINS = ("signin.nexon.com", "accounts.google.com", "appleid.apple.com",
                  "facebook.com", "x.com", "twitter.com")
 
@@ -292,7 +311,7 @@ class LaunchWindow(Adw.Window):
             if self.polls < 80:
                 self._schedule_poll(500)
             else:
-                self._status("The page is taking a while. Press Play on the page, or use reload.")
+                self._status("The page is taking a while. Press App Play on the page, or use reload.")
             return
         if state.get("signedIn"):
             save_session(self.account)
@@ -305,7 +324,7 @@ class LaunchWindow(Adw.Window):
             return
         kind = "signed_in" if state.get("signedIn") else "signed_out"
         if self.presses[kind] >= MAX_PRESSES:
-            self._status("Press Play on the page to start.")
+            self._status("Press App Play on the page to start.")
             return
         self.presses[kind] += 1
         self.cooldown_until = now + PRESS_COOLDOWN[kind]
@@ -324,7 +343,7 @@ class LaunchWindow(Adw.Window):
         def expired():
             self.watchdog = None
             if not self.done:
-                self._status("Didn't start? Press Play on the page, or check for a message there.")
+                self._status("Didn't start? Press App Play on the page, or check for a message there.")
             return False
         self.watchdog = GLib.timeout_add_seconds(START_TIMEOUT, expired)
 
